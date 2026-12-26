@@ -1,0 +1,67 @@
+/* Wuthering Waves (鸣潮) 架空文字 @font-face declarations
+ * Source: 《鸣潮百科》协作组 / WuWaFontConverter
+ */
+
+@font-face {
+  font-family: "WuWa-solaris";
+  src: url("./solaris.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WuWa-ragunna";
+  src: url("./ragunna.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WuWa-septimont";
+  src: url("./septimont.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WuWa-lahai-roi";
+  src: url("./lahai-roi.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WuWa-federation";
+  src: url("./federation.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WuWa-digitaltube";
+  src: url("./digitaltube.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "WuWa-oldfont";
+  src: url("./oldfont.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+.wuwa-glyph-solaris { font-family: "WuWa-solaris", sans-serif; }
+.wuwa-glyph-ragunna { font-family: "WuWa-ragunna", sans-serif; }
+.wuwa-glyph-septimont { font-family: "WuWa-septimont", sans-serif; }
+.wuwa-glyph-lahai-roi { font-family: "WuWa-lahai-roi", sans-serif; }
+.wuwa-glyph-federation { font-family: "WuWa-federation", sans-serif; }
+.wuwa-glyph-digitaltube { font-family: "WuWa-digitaltube", sans-serif; }
+.wuwa-glyph-oldfont { font-family: "WuWa-oldfont", sans-serif; }

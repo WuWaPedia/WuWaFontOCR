@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-theme-pref="auto">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>鸣潮文字识别台 · 浏览器端离线 OCR</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181b'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-weight='700' font-size='18' fill='%23ffffff'%3EW%3C/text%3E%3C/svg%3E">
+  <meta name="description" content="零后端、纯前端运行的《鸣潮》架空文字 OCR 识别与反向 TTF 实时校对台，支持浅色/深色主题同步、移动端触控与灰机 Wiki iframe 嵌入。">
+  <script>
+    (function () {
+      try {
+        var root = document.documentElement;
+        var sp = new URLSearchParams(window.location.search);
+        var emb = sp.get("embed");
+        if (emb === "1" || emb === "true" || sp.get("mode") === "embed") {
+          root.classList.add("is-embed");
+        }
+        var raw = (sp.get("theme") || sp.get("color_scheme") || "").trim().toLowerCase();
+        if (!raw && (sp.get("dark") === "1" || sp.get("dark") === "true")) raw = "dark";
+        if (raw === "night") raw = "dark";
+        if (raw === "day") raw = "light";
+
+        var pref = (raw === "dark" || raw === "light" || raw === "auto") ? raw : "";
+        if (!pref) {
+          try {
+            var saved = localStorage.getItem("wuwa_ocr_theme_v1");
+            if (saved === "dark" || saved === "light" || saved === "auto") pref = saved;
+          } catch (e) {}
+        }
+        if (!pref) pref = "auto";
+
+        var resolved = pref;
+        if (resolved === "auto") {
+          var parentTheme = "";
+          try {
+            if (window.parent && window.parent !== window) {
+              var pRoot = window.parent.document.documentElement;
+              var pBody = window.parent.document.body;
+              var cls = ((pRoot && pRoot.className) || "") + " " + ((pBody && pBody.className) || "");
+              var dt = ((pRoot && (pRoot.getAttribute("data-theme") || pRoot.getAttribute("data-bs-theme"))) || "").toLowerCase();
+              if (dt === "dark" || dt === "night" || /\b(skin-theme-clientpref-night|theme-dark|huiji-dark|dark-mode|dark)\b/i.test(cls)) {
+                parentTheme = "dark";
+              } else if (dt === "light" || dt === "day" || /\b(skin-theme-clientpref-day|theme-light|light-mode)\b/i.test(cls)) {
+                parentTheme = "light";
+              }
+            }
+          } catch (e) {}
+          if (parentTheme) {
+            resolved = parentTheme;
+          } else {
+            resolved = (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
+          }
+        }
+        root.dataset.themePref = pref;
+        root.dataset.theme = resolved;
+        root.style.colorScheme = resolved;
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./fonts/fonts.css">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app-shell" class="app-shell">
+    <!-- Unified Responsive Editorial Top Bar -->
+    <header class="top-bar">
+      <div class="top-brand">
+        <span class="brand-mark wuwa-glyph-federation" aria-hidden="true">W</span>
+        <h1>鸣潮文字识别台</h1>
+      </div>
+
+      <!-- Compact Segmented Font Switcher (Auto + Top 3 + More Dropdown) -->
+      <div id="font-selector-bar" class="font-seg-bar" role="radiogroup" aria-label="目标文字体系"></div>
+
+      <!-- Source Actions (inline on desktop, clean 3-col strip on mobile) -->
+      <div class="top-source-actions">
+        <button type="button" id="btn-upload" class="btn-outline">上传</button>
+        <input type="file" id="file-input" accept="image/*" hidden>
+        <button type="button" id="btn-paste" class="btn-outline" title="从剪贴板粘贴截图 (Ctrl+V)">粘贴</button>
+        <button type="button" id="btn-sample" class="btn-ghost" title="生成内置真实 TTF 透视测试图">示例</button>
+      </div>
+
+      <!-- Primary CTA + Theme Toggle + Settings Gear -->
+      <div class="top-primary-actions">
+        <button type="button" id="btn-recognize-all" class="btn-ink" title="识别全部选框 (Ctrl+Enter)">识别</button>
+        <button type="button" id="btn-theme-toggle" class="btn-icon-sq" title="切换浅色 / 深色主题" aria-label="切换浅色或深色主题">
+          <svg class="icon-sun" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg class="icon-moon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+        <button type="button" id="btn-settings-toggle" class="btn-icon-sq" aria-expanded="false" aria-controls="settings-popover" title="模型源、缓存与识别设置">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+
+        <!-- Collapsible Settings Popover (Theme Sync, Cache, Model Source, Doc Vote, Font Info) -->
+        <aside id="settings-popover" class="settings-popover" hidden aria-label="外观、识别与缓存设置">
+          <div class="settings-section">
+            <div class="settings-row">
+              <span class="settings-label">外观主题</span>
+              <div id="theme-seg-group" class="theme-seg-group" role="radiogroup" aria-label="外观主题选择">
+                <button type="button" class="theme-seg-btn" data-theme-choice="auto" role="radio" aria-checked="true">跟随 Wiki</button>
+                <button type="button" class="theme-seg-btn" data-theme-choice="light" role="radio" aria-checked="false">浅色</button>
+                <button type="button" class="theme-seg-btn" data-theme-choice="dark" role="radio" aria-checked="false">深色</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-section settings-divider">
+            <div class="settings-row">
+              <label class="toggle-inline" title="画面含多行文字时启用文档级软投票提升判字稳定性">
+                <input type="checkbox" id="chk-doc-vote" checked>
+                <span>多行软投票</span>
+              </label>
+              <span id="cache-summary-pill" class="cache-pill" title="已缓存到浏览器 IndexedDB 的 ONNX 模型">缓存 0 MB</span>
+            </div>
+            <div id="font-meta-note" class="font-meta-note"></div>
+          </div>
+
+          <div class="settings-section settings-actions-row">
+            <button type="button" id="btn-mirror-toggle" class="btn-outline btn-xs">自定义模型源</button>
+            <button type="button" id="btn-retry-init" class="btn-outline btn-xs" hidden>重试加载</button>
+            <button type="button" id="btn-clear-cache" class="btn-outline btn-xs btn-danger-outline">清空本地缓存</button>
+          </div>
+
+          <div id="mirror-panel" class="mirror-panel" hidden>
+            <label for="mirror-url-input" class="mirror-label">模型目录或 CDN 地址（含 <code>models_manifest.json</code>）</label>
+            <div class="mirror-input-group">
+              <input
+                type="text"
+                id="mirror-url-input"
+                class="mirror-input"
+                placeholder="./models/ 或 https://cdn.../models/"
+                spellcheck="false"
+              >
+              <button type="button" id="btn-mirror-apply" class="btn-ink btn-xs">应用</button>
+              <button type="button" id="btn-mirror-reset" class="btn-outline btn-xs">默认</button>
+            </div>
+            <p id="mirror-active-hint" class="mirror-hint">
+              多镜像可用英文逗号分隔，也可通过 URL 参数 <code>?models=...</code> 指定。
+            </p>
+          </div>
+        </aside>
+      </div>
+    </header>
+
+    <!-- Ultra-thin Download Progress Hairline (hidden when idle) -->
+    <div id="model-progress-wrap" class="top-progress-wrap" hidden>
+      <div id="model-progress-fill" class="top-progress-fill" style="width: 0%"></div>
+      <span id="model-progress-label" class="sr-only">0%</span>
+    </div>
+
+    <!-- Main 2-Column Editorial Split: Harmonious Stage (Left) x Proofreading Sheet (Right) -->
+    <main class="workspace-grid">
+      <!-- Left: Theme-Matched Canvas Stage -->
+      <section class="panel-lightbox" aria-label="图像看图台与四点透视选框">
+        <div id="canvas-stage" class="canvas-stage">
+          <canvas id="quad-canvas" aria-label="四点透视选框编辑画布"></canvas>
+
+          <!-- Subtle Top-Left Image Metadata Overlay -->
+          <div class="stage-meta-float">
+            <span id="image-dim-label" class="stage-chip">未载入图像</span>
+            <span id="quad-count-label" class="stage-chip">0 框</span>
+          </div>
+
+          <!-- Empty State Dropzone inside Theme-Matched Stage -->
+          <div id="canvas-empty" class="canvas-empty">
+            <div class="drop-sigil wuwa-glyph-federation" aria-hidden="true">FEDERATION</div>
+            <h2>粘贴游戏截图，或拖入图片开始识别</h2>
+            <p>
+              按 <kbd>Ctrl+V</kbd> 直接粘贴，全部推理在本地离线完成，图片不上传服务器。
+            </p>
+            <div class="drop-actions">
+              <button type="button" id="btn-empty-upload" class="btn-stage-solid">选择图片</button>
+              <button type="button" id="btn-empty-sample" class="btn-stage-ghost">载入测试示例</button>
+            </div>
+            <div class="drop-quick-samples">
+              <span>快速体验</span>
+              <button type="button" class="link-chip" data-sample-font="federation">联邦文字</button>
+              <button type="button" class="link-chip" data-sample-font="solaris">索拉里斯</button>
+              <button type="button" class="link-chip" data-sample-font="lahai-roi">拉海洛</button>
+              <button type="button" class="link-chip" data-sample-font="ragunna">拉古那花体</button>
+              <button type="button" class="link-chip" data-sample-font="digitaltube">数码管</button>
+            </div>
+          </div>
+
+          <!-- Drag-Over Visual Cue -->
+          <div id="canvas-drop-mask" class="canvas-drop-mask" hidden>
+            <div class="drop-mask-box">松开鼠标，立即载入截图</div>
+          </div>
+
+          <span id="tool-hint-label" class="sr-only">拖拽空白画框 · 拖4角拉平透视 · 滚轮/双指缩放 · 空格平移</span>
+        </div>
+
+        <!-- Floating Tool Capsule on Desktop / Clean Attached 2-Row Toolbar on Mobile -->
+        <div class="floating-dock" role="toolbar" aria-label="画布工具">
+          <div class="dock-group dock-group-modes">
+            <div class="dock-seg" role="group" aria-label="画布模式">
+              <button type="button" class="seg-btn is-active" data-tool="select" title="拖拽画框或拖 4 角拉平透视">框选</button>
+              <button type="button" class="seg-btn" data-tool="quad4" title="依次点 4 个角点（适合大角度斜牌）">4点透视</button>
+              <button type="button" class="seg-btn" data-tool="pan" title="拖动画布（或按住空格拖拽）">平移</button>
+            </div>
+          </div>
+          <span class="dock-sep" aria-hidden="true"></span>
+          <div class="dock-group dock-group-edit">
+            <button type="button" id="btn-add-quad" class="dock-btn" title="添加新的 4 点选框">+框</button>
+            <button type="button" id="btn-auto-detect" class="dock-btn dock-btn-accent" title="用 DBNet (det.onnx) 自动检出文本框">自动检测</button>
+            <button type="button" id="btn-rect-reset" class="dock-btn" title="将当前选框重置为水平矩形" disabled>拉正</button>
+            <button type="button" id="btn-clear-quads" class="dock-btn" title="清空画布上全部选框" disabled>清空</button>
+          </div>
+          <span class="dock-sep" aria-hidden="true"></span>
+          <div class="dock-group dock-group-zoom">
+            <button type="button" id="btn-zoom-out" class="dock-btn dock-btn-sq" title="缩小 (-)">−</button>
+            <span id="zoom-pct-label" class="dock-zoom">100%</span>
+            <button type="button" id="btn-zoom-in" class="dock-btn dock-btn-sq" title="放大 (+)">+</button>
+            <button type="button" id="btn-zoom-fit" class="dock-btn" title="适应画布 (0)">适应</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Theme-Matched Editorial Proofreading Sheet -->
+      <section class="panel-paper" aria-label="识别译文与反向字形校对纸面">
+        <div class="paper-header">
+          <div class="paper-title-group">
+            <h2>校对译文</h2>
+            <span id="timing-pill" class="timing-pill" hidden></span>
+          </div>
+
+          <div class="paper-export-actions">
+            <button type="button" id="btn-copy-text" class="btn-paper-act" disabled>复制文本</button>
+            <button type="button" id="btn-copy-md" class="btn-paper-act" disabled>Markdown</button>
+            <button type="button" id="btn-export-json" class="btn-paper-act" disabled>JSON</button>
+          </div>
+        </div>
+
+        <div id="lattice-container" class="lattice-container"></div>
+
+        <!-- Quiet Editorial Status & Reference Footer -->
+        <footer class="paper-footer">
+          <div class="status-quiet">
+            <span id="model-status-dot" class="status-dot is-loading" aria-hidden="true"></span>
+            <span id="ep-badge" class="ep-badge">初始化</span>
+            <span id="model-status-text" class="status-text">正在加载本地引擎...</span>
+          </div>
+          <nav class="footer-links" aria-label="对照资料">
+            <a href="https://wuwa.huijiwiki.com/p/830" target="_blank" rel="noopener">对照表</a>
+            <a href="https://wuwa.huijiwiki.com/p/13817" target="_blank" rel="noopener">转换器</a>
+            <button type="button" id="btn-toggle-ref" class="link-btn" aria-expanded="false">文字说明</button>
+          </nav>
+        </footer>
+      </section>
+    </main>
+
+    <!-- Collapsible Reference Drawer (Supported + Unmapped Scripts) -->
+    <section id="reference-drawer" class="reference-drawer" hidden aria-label="支持文字与未破译文字说明">
+      <div class="ref-grid">
+        <div class="ref-col">
+          <h3>已支持破译的 7 套鸣潮文字</h3>
+          <div id="supported-scripts-list" class="scripts-grid"></div>
+        </div>
+        <div class="ref-col">
+          <h3>暂未破译 / 无对照关系的装饰文字</h3>
+          <p class="ref-note">
+            出现下列文字时，路由器会给出较低的 <code>wuwa_prob</code> 并弹出提示，请勿按英文强行猜测。
+          </p>
+          <ul id="unmapped-scripts-list" class="unmapped-list"></ul>
+          <p class="ref-credit">
+            字形对照表与字体版权归属《鸣潮百科》协作组 / <a href="https://github.com/WuWaPedia/WuWaFontConverter" target="_blank" rel="noopener">WuWaFontConverter</a>
+          </p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Mobile Bottom-Sheet Backdrop & Floating Top-3 Disambiguation Popover -->
+  <div id="popover-backdrop" class="popover-backdrop" hidden></div>
+  <div id="char-popover" class="char-popover" role="dialog" aria-label="单字 Top-3 候选核对" hidden></div>
+
+  <!-- Subtle Toast Notifications -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script>
+    window.WUWA_OCR_CONFIG = window.WUWA_OCR_CONFIG || {
+      modelBaseUrls: [
+        "./models/",
+        "https://fastly.jsdelivr.net/gh/WuWaPedia/WuWaFontOCR@main/models/",
+        "https://cdn.jsdelivr.net/gh/WuWaPedia/WuWaFontOCR@main/models/"
+      ],
+      ortBaseUrls: [
+        "./vendor/ort/",
+        "https://fastly.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/",
+        "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/"
+      ]
+    };
+  </script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
