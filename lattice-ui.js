@@ -247,13 +247,19 @@ export class LatticeUI {
         ` : ""}
 
         <div class="proof-tray">
-          <div class="rect-strip-wrap">
-            <canvas class="rect-strip-canvas" aria-label="透视矫正原图切条"></canvas>
+          <div class="proof-row">
+            <div class="rect-strip-wrap">
+              <canvas class="rect-strip-canvas" aria-label="透视矫正原图切条"></canvas>
+            </div>
+            <span class="proof-row-tag">原图</span>
           </div>
           <div class="proof-divider"></div>
-          <div class="reverse-ttf-strip ${this.ttfLightBg ? "is-light" : ""}"
-               style="font-family: '${fontMeta.cssFamily}', sans-serif; font-size: ${this.ttfFontSize}px; letter-spacing: ${this.ttfLetterSpacing}px;">
-            ${escapeHtml(formatTextForReverseTTF(fontId, currentText)) || '<span class="ttf-placeholder">反向 TTF 实时对照区</span>'}
+          <div class="proof-row">
+            <div class="reverse-ttf-strip ${this.ttfLightBg ? "is-light" : ""}"
+                 style="font-family: '${fontMeta.cssFamily}', sans-serif; font-size: ${this.ttfFontSize}px; letter-spacing: ${this.ttfLetterSpacing}px;">
+              ${escapeHtml(formatTextForReverseTTF(fontId, currentText)) || '<span class="ttf-placeholder">反向 TTF 实时对照区</span>'}
+            </div>
+            <span class="proof-row-tag proof-ttf-tag">${escapeHtml(fontMeta.shortName)} TTF</span>
           </div>
           <div class="ttf-controls-drawer" ${this.showTtfControls ? "" : "hidden"}>
             <label>字号 <input type="range" class="ttf-size-range" min="18" max="44" step="1" value="${this.ttfFontSize}"></label>
@@ -316,12 +322,13 @@ export class LatticeUI {
     const latticeRow = card.querySelector(".char-lattice-row");
     this._renderCharTiles(latticeRow, ln, stripCanvas);
 
-    // Font dropdown change -> live update Reverse-TTF & notify app
+    // Font dropdown change -> live update Reverse-TTF, per-char TTF tiles & notify app
     const fontSel = card.querySelector(".line-font-select");
     fontSel.addEventListener("change", () => {
       ln.font = fontSel.value;
       ln.font_name = getFontDisplayName(fontSel.value);
       this._refreshReverseTTF(card, ln);
+      this._renderCharTiles(latticeRow, ln, stripCanvas);
       if (this.callbacks.onLineFontChanged) this.callbacks.onLineFontChanged(ln.id, ln.font);
     });
 
@@ -396,6 +403,8 @@ export class LatticeUI {
     const fontMeta = FONTS[fontId] || FONTS.federation;
     const txt = ln.editedText ?? ln.text ?? "";
     strip.style.fontFamily = `'${fontMeta.cssFamily}', sans-serif`;
+    const tag = card.querySelector(".proof-ttf-tag");
+    if (tag) tag.textContent = `${fontMeta.shortName} TTF`;
     const rendered = formatTextForReverseTTF(fontId, txt);
     if (rendered) {
       strip.textContent = rendered;
@@ -430,6 +439,9 @@ export class LatticeUI {
       return;
     }
 
+    const fontId = ln.font || "federation";
+    const fontMeta = FONTS[fontId] || FONTS.federation;
+
     chars.forEach((c, idx) => {
       const btn = document.createElement("button");
       btn.type = "button";
@@ -441,7 +453,16 @@ export class LatticeUI {
 
       const displayCh = c.is_space ? "␣" : c.ch;
       const pct = c.is_space ? "" : `${Math.round(c.prob * 100)}`;
-      btn.innerHTML = `<span class="char-glyph-val">${escapeHtml(displayCh)}</span>${pct ? `<span class="char-prob-val">${pct}</span>` : ""}`;
+      if (c.is_space) {
+        btn.innerHTML = `<span class="char-glyph-val">${escapeHtml(displayCh)}</span>`;
+      } else {
+        const wuwaGlyph = formatTextForReverseTTF(fontId, c.ch);
+        btn.innerHTML = `
+          <span class="char-ttf-val" style="font-family: '${fontMeta.cssFamily}', sans-serif;">${escapeHtml(wuwaGlyph)}</span>
+          <span class="char-glyph-val">${escapeHtml(displayCh)}</span>
+          <span class="char-prob-val">${pct}</span>
+        `;
+      }
 
       btn.addEventListener("mouseenter", () => this._drawRectifiedStrip(stripCanvas, ln, idx));
       btn.addEventListener("mouseleave", () => this._drawRectifiedStrip(stripCanvas, ln, -1));
@@ -495,6 +516,8 @@ export class LatticeUI {
         </div>
       </div>
       <div class="pop-custom-row">
+        <span class="pop-custom-preview" title="输入字符对应的 ${escapeHtml(fontMeta.shortName)} TTF 字形"
+              style="font-family: '${fontMeta.cssFamily}', sans-serif;">${escapeHtml(formatTextForReverseTTF(fontId, chObj.ch))}</span>
         <input type="text" class="pop-custom-input" maxlength="4" value="${escapeHtml(chObj.ch)}" placeholder="手动输入字符">
         <button type="button" class="btn-mini btn-accent" data-pop-action="apply-custom">替换</button>
         <button type="button" class="btn-mini" data-pop-action="insert-after" title="在此字后插入新字符">后插</button>
@@ -516,6 +539,12 @@ export class LatticeUI {
     });
 
     const customInput = this.popover.querySelector(".pop-custom-input");
+    const customPreview = this.popover.querySelector(".pop-custom-preview");
+    customInput.addEventListener("input", () => {
+      if (customPreview) {
+        customPreview.textContent = formatTextForReverseTTF(fontId, customInput.value);
+      }
+    });
     const applyCustom = () => {
       const val = customInput.value;
       if (val.length > 0) {
