@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>鸣潮文字识别台 · 浏览器端离线 OCR</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2318181b'/%3E%3Ctext x='16' y='22' text-anchor='middle' font-family='monospace' font-weight='700' font-size='18' fill='%23ffffff'%3EW%3C/text%3E%3C/svg%3E">
-  <meta name="description" content="零后端、纯前端运行的《鸣潮》架空文字 OCR 识别与反向 TTF 实时校对台，支持浅色/深色主题同步、移动端触控与灰机 Wiki iframe 嵌入。">
+  <meta name="description" content="零后端、纯前端运行的《鸣潮》架空文字 OCR 识别与反向 TTF 实时校对台，支持浅色/深色主题同步、移动端触控。">
   <script>
     (function () {
       try {
@@ -59,6 +59,65 @@
   </script>
   <link rel="stylesheet" href="./fonts/fonts.css?v=3">
   <link rel="stylesheet" href="./styles.css?v=3">
+  <style>
+    /* Top-bar wiki link (mirrors WuWaFontConverter .nav-tag) */
+    .brand-wiki-link {
+      color: var(--ink-3);
+      font-size: 11px;
+      letter-spacing: 0.08em;
+      line-height: 1.2;
+      white-space: nowrap;
+      text-decoration: none;
+      border-bottom: 1px solid var(--line);
+      padding-bottom: 1px;
+      flex-shrink: 0;
+    }
+    .brand-wiki-link:hover {
+      color: var(--accent-sky);
+      border-color: var(--accent-sky);
+      text-decoration: none;
+    }
+    @media (max-width: 560px) {
+      .brand-wiki-link { display: none; }
+    }
+
+    /* Centered page footer (mirrors WuWaFontConverter .app-foot / .site-mark) */
+    .app-foot {
+      text-align: center;
+      color: var(--ink-3);
+      margin-top: 6px;
+      padding: 12px 16px 0;
+      font-size: 12px;
+      flex-shrink: 0;
+    }
+    .app-foot a {
+      color: var(--ink-3);
+      text-decoration: none;
+    }
+    .app-foot a:hover {
+      color: var(--accent-sky);
+      text-decoration: none;
+    }
+    .site-mark {
+      text-align: center;
+      margin-top: 8px;
+      padding: 0 16px 24px;
+      flex-shrink: 0;
+    }
+    .site-mark a {
+      letter-spacing: 1px;
+      color: var(--ink-1);
+      border-bottom: 1px solid var(--line-strong);
+      font-size: 15px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .site-mark a:hover {
+      color: var(--accent-sky);
+      border-color: var(--accent-sky);
+      text-decoration: none;
+    }
+  </style>
 </head>
 <body>
   <div id="app-shell" class="app-shell">
@@ -67,6 +126,7 @@
       <div class="top-brand">
         <span class="brand-mark wuwa-glyph-federation" aria-hidden="true">W</span>
         <h1>鸣潮文字识别台</h1>
+        <a class="brand-wiki-link" href="https://wuwa.huijiwiki.com/" target="_blank" rel="noopener">《鸣潮百科》灰机wiki</a>
       </div>
 
       <!-- Compact Segmented Font Switcher (Auto + Top 3 + More Dropdown) -->
@@ -105,7 +165,7 @@
             <div class="settings-row">
               <span class="settings-label">外观主题</span>
               <div id="theme-seg-group" class="theme-seg-group" role="radiogroup" aria-label="外观主题选择">
-                <button type="button" class="theme-seg-btn" data-theme-choice="auto" role="radio" aria-checked="true">跟随 Wiki</button>
+                <button type="button" class="theme-seg-btn" data-theme-choice="auto" role="radio" aria-checked="true">跟随系统</button>
                 <button type="button" class="theme-seg-btn" data-theme-choice="light" role="radio" aria-checked="false">浅色</button>
                 <button type="button" class="theme-seg-btn" data-theme-choice="dark" role="radio" aria-checked="false">深色</button>
               </div>
@@ -270,12 +330,18 @@
             出现下列文字时，路由器会给出较低的 <code>wuwa_prob</code> 并弹出提示，请勿按英文强行猜测。
           </p>
           <ul id="unmapped-scripts-list" class="unmapped-list"></ul>
-          <p class="ref-credit">
-            字形对照表与字体版权归属《鸣潮百科》协作组 / <a href="https://github.com/WuWaPedia/WuWaFontConverter" target="_blank" rel="noopener">WuWaFontConverter</a>
-          </p>
         </div>
       </div>
     </section>
+
+    <!-- Centered Page Footer -->
+    <footer class="app-foot">
+      更多解读请见<a href="https://wuwa.huijiwiki.com/wiki/%E5%88%86%E7%B1%BB:%E5%AD%97%E4%BD%93%E8%80%83%E6%8D%AE" target="_blank" rel="noopener"><strong>《鸣潮百科》字体考据</strong></a>。<br>
+      项目仓库：<a href="https://github.com/WuWaPedia/WuWaFontOCR" target="_blank" rel="noopener">WuWaPedia/WuWaFontOCR</a>
+    </footer>
+    <div class="site-mark">
+      <a href="https://wuwa.huijiwiki.com/" target="_blank" rel="noopener">wuwa.huijiwiki.com</a>
+    </div>
   </div>
 
   <!-- Mobile Bottom-Sheet Backdrop & Floating Top-3 Disambiguation Popover -->
