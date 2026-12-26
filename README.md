@@ -76,7 +76,7 @@ python -m http.server 8080
 
 ## 致谢与协议
 
-- 鸣潮文字转换架构出自 **《[鸣潮百科](https://wuwa.huijiwiki.com/)》[协作组](https://github.com/WuWaPedia)** [WuWaFontConverter](https://github.com/WuWaPedia/WuWaFontConverter)，字体文件来[鸟居枫](https://space.bilibili.com/10599)、[言语关系](https://space.bilibili.com/379335206)。
+- 文字转换架构出自 **《[鸣潮百科](https://wuwa.huijiwiki.com/)》[协作组](https://github.com/WuWaPedia)**（[WuWaFontConverter](https://github.com/WuWaPedia/WuWaFontConverter)），字体文件来自[鸟居枫](https://space.bilibili.com/10599)、[言语关系](https://space.bilibili.com/379335206)。
 - 本项目代码采用 [MIT License](LICENSE) 开源。
 <hr>
 <p align="center">
