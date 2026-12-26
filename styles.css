@@ -1057,14 +1057,22 @@ html.is-embed .panel-paper { max-height: none; }
 .reverse-ttf-strip {
   flex: 1;
   min-width: 0;
-  min-height: 32px;
-  padding: 4px 6px;
+  min-height: 36px;
+  padding: 2px 4px;
   border-radius: 4px;
   background: var(--ttf-dark-bg);
   color: var(--ttf-dark-ink);
   overflow-x: auto;
-  white-space: nowrap;
-  line-height: 1.25;
+  display: flex;
+  align-items: center;
+}
+.reverse-ttf-canvas {
+  display: block;
+  flex-shrink: 0;
+}
+.reverse-ttf-canvas[hidden],
+.ttf-placeholder[hidden] {
+  display: none;
 }
 .reverse-ttf-strip.is-light {
   background: var(--ttf-light-bg);
@@ -1149,15 +1157,11 @@ html.is-embed .panel-paper { max-height: none; }
 }
 .char-tile.is-edited { border-bottom-color: var(--accent-sky); }
 
-.char-ttf-val {
-  font-size: 16px;
-  font-weight: 400;
-  line-height: 1.15;
-  color: var(--ink-1);
+.char-ttf-canvas {
+  display: block;
   margin-bottom: 1px;
+  pointer-events: none;
 }
-.char-tile.conf-mid .char-ttf-val { color: var(--warn-ink); }
-.char-tile.conf-low .char-ttf-val { color: var(--danger); }
 
 .char-glyph-val { font-family: var(--font-mono); font-size: 12px; font-weight: 650; }
 .char-prob-val { font-family: var(--font-mono); font-size: 9px; color: var(--ink-3); margin-top: 0; }
@@ -1392,19 +1396,19 @@ html.is-embed .panel-paper { max-height: none; }
   padding-top: 8px;
   border-top: 1px solid var(--line-soft);
 }
+.pop-cand-canvas,
+.pop-custom-canvas {
+  display: block;
+  pointer-events: none;
+}
 .pop-custom-preview {
-  min-width: 30px;
+  width: 32px;
   height: 28px;
-  padding: 0 4px;
   display: inline-grid;
   place-items: center;
   border-radius: 5px;
   border: 1px solid var(--line);
   background: var(--bg-recessed);
-  color: var(--ink-1);
-  font-size: 18px;
-  font-weight: 400;
-  line-height: 1;
   flex-shrink: 0;
 }
 .pop-custom-input {

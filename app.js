@@ -14,7 +14,7 @@ import {
   getFontDisplayName,
   resolveFontParam,
 } from "./font-meta.js";
-import { LatticeUI } from "./lattice-ui.js?v=2";
+import { LatticeUI } from "./lattice-ui.js?v=3";
 import { QuadEditor } from "./quad-editor.js";
 
 const STORAGE_KEY_CUSTOM_MODELS = "wuwa_ocr_custom_models_v1";

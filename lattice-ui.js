@@ -22,6 +22,124 @@ import {
 } from "./font-meta.js";
 import { rotateRGBA180 } from "./geometry.js";
 
+// Canvas-based HiDPI WuWa TTF glyph rendering — 100% immune to browser/extension CSS font overrides!
+const _loadedFontFamilies = new Set();
+
+function ensureWuWaFont(cssFamily, fontSize, sampleText) {
+  if (_loadedFontFamilies.has(cssFamily) || typeof document === "undefined" || !document.fonts?.load) {
+    return null;
+  }
+  return document.fonts
+    .load(`400 ${fontSize}px "${cssFamily}"`, sampleText || "W0")
+    .then(() => {
+      _loadedFontFamilies.add(cssFamily);
+    })
+    .catch(() => {});
+}
+
+function drawTtfLineCanvas(canvas, text, fontId, { fontSize = 28, letterSpacing = 2, color = "#eef1f6" } = {}) {
+  if (!canvas) return;
+  const fontMeta = FONTS[fontId] || FONTS.federation;
+  const cssFamily = fontMeta.cssFamily;
+  const rendered = formatTextForReverseTTF(fontId, text || "");
+  if (!rendered) {
+    canvas.hidden = true;
+    return;
+  }
+  canvas.hidden = false;
+
+  const paint = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const ctx = canvas.getContext("2d");
+    const fontStr = `400 ${fontSize}px "${cssFamily}"`;
+    ctx.font = fontStr;
+
+    const glyphs = Array.from(rendered);
+    const widths = glyphs.map((ch) => {
+      if (ch === " ") return Math.max(fontSize * 0.42, ctx.measureText(" ").width);
+      return Math.max(4, ctx.measureText(ch).width);
+    });
+    const padX = 4;
+    const totalTrack = Math.max(0, glyphs.length - 1) * letterSpacing;
+    const cssW = Math.max(24, Math.ceil(widths.reduce((a, b) => a + b, 0) + totalTrack + padX * 2));
+    const cssH = Math.max(32, Math.ceil(fontSize * 1.38));
+
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    ctx.font = fontStr;
+    ctx.fillStyle = color;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+
+    let x = padX;
+    const midY = cssH * 0.52;
+    for (let i = 0; i < glyphs.length; i++) {
+      if (glyphs[i] !== " ") {
+        ctx.fillText(glyphs[i], x, midY);
+      }
+      x += widths[i] + letterSpacing;
+    }
+    ctx.restore();
+  };
+
+  paint();
+  const wait = ensureWuWaFont(cssFamily, fontSize, rendered);
+  if (wait) wait.then(paint);
+}
+
+function drawTtfGlyphCanvas(canvas, rawText, fontId, { cssW = 26, cssH = 20, fontSize = 16, color = "#eef1f6" } = {}) {
+  if (!canvas) return;
+  const fontMeta = FONTS[fontId] || FONTS.federation;
+  const cssFamily = fontMeta.cssFamily;
+  const rendered = formatTextForReverseTTF(fontId, rawText || "");
+
+  const paint = () => {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const ctx = canvas.getContext("2d");
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    canvas.style.width = `${cssW}px`;
+    canvas.style.height = `${cssH}px`;
+
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+    if (!rendered || !rendered.trim()) {
+      ctx.restore();
+      return;
+    }
+
+    let size = fontSize;
+    ctx.font = `400 ${size}px "${cssFamily}"`;
+    const measured = ctx.measureText(rendered).width;
+    if (measured > cssW - 4 && measured > 0) {
+      size = Math.max(9, Math.floor(size * ((cssW - 4) / measured)));
+      ctx.font = `400 ${size}px "${cssFamily}"`;
+    }
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(rendered, cssW * 0.5, cssH * 0.53);
+    ctx.restore();
+  };
+
+  paint();
+  const wait = ensureWuWaFont(cssFamily, fontSize, rendered || "W");
+  if (wait) wait.then(paint);
+}
+
+function resolveCssColor(varName, fallback) {
+  if (typeof document === "undefined") return fallback;
+  const v = getComputedStyle(document.documentElement).getPropertyValue(varName).trim();
+  return v || fallback;
+}
+
 function escapeHtml(str) {
   return String(str)
     .replaceAll("&", "&amp;")
@@ -79,7 +197,38 @@ export class LatticeUI {
     this.theme = theme === "dark" ? "dark" : "light";
     if (!this.ttfBgUserToggled) {
       this.ttfLightBg = this.theme !== "dark";
-      this._syncTtfStyleAcrossCards();
+    }
+    this._syncTtfStyleAcrossCards();
+    this._redrawAllCharGlyphCanvases();
+  }
+
+  _getReverseStripInkColor() {
+    return this.ttfLightBg
+      ? resolveCssColor("--ttf-light-ink", "#18181b")
+      : resolveCssColor("--ttf-dark-ink", "#eef1f6");
+  }
+
+  _getCharGlyphInkColor(prob) {
+    if (prob < 0.55) return resolveCssColor("--danger", "#dc2626");
+    if (prob < 0.90) return resolveCssColor("--warn-ink", "#92400e");
+    return resolveCssColor("--ink-1", this.theme === "dark" ? "#eef1f6" : "#18181b");
+  }
+
+  _redrawAllCharGlyphCanvases() {
+    for (const card of this.container.querySelectorAll(".line-card")) {
+      const ln = this.getLine(card.dataset.lineId);
+      if (!ln) continue;
+      const fontId = ln.font || "federation";
+      card.querySelectorAll(".char-ttf-canvas").forEach((cv) => {
+        const ch = cv.dataset.glyphChar || "";
+        const prob = Number(cv.dataset.glyphProb ?? 1);
+        drawTtfGlyphCanvas(cv, ch, fontId, {
+          cssW: 24,
+          cssH: 20,
+          fontSize: 16,
+          color: this._getCharGlyphInkColor(prob),
+        });
+      });
     }
   }
 
@@ -255,9 +404,9 @@ export class LatticeUI {
           </div>
           <div class="proof-divider"></div>
           <div class="proof-row">
-            <div class="reverse-ttf-strip ${this.ttfLightBg ? "is-light" : ""}"
-                 style="font-family: '${fontMeta.cssFamily}', sans-serif; font-size: ${this.ttfFontSize}px; letter-spacing: ${this.ttfLetterSpacing}px;">
-              ${escapeHtml(formatTextForReverseTTF(fontId, currentText)) || '<span class="ttf-placeholder">反向 TTF 实时对照区</span>'}
+            <div class="reverse-ttf-strip ${this.ttfLightBg ? "is-light" : ""}">
+              <canvas class="reverse-ttf-canvas" aria-label="反向 TTF 字形对照"></canvas>
+              <span class="ttf-placeholder" ${currentText ? "hidden" : ""}>反向 TTF 实时对照区</span>
             </div>
             <span class="proof-row-tag proof-ttf-tag">${escapeHtml(fontMeta.shortName)} TTF</span>
           </div>
@@ -318,7 +467,8 @@ export class LatticeUI {
       }
     });
 
-    // Render clickable confidence-colored character tiles
+    // Render CSS-immune HiDPI Reverse-TTF strip + confidence-colored character tiles
+    this._refreshReverseTTF(card, ln);
     const latticeRow = card.querySelector(".char-lattice-row");
     this._renderCharTiles(latticeRow, ln, stripCanvas);
 
@@ -384,10 +534,11 @@ export class LatticeUI {
   }
 
   _syncTtfStyleAcrossCards() {
-    this.container.querySelectorAll(".reverse-ttf-strip").forEach((el) => {
-      el.style.fontSize = `${this.ttfFontSize}px`;
-      el.style.letterSpacing = `${this.ttfLetterSpacing}px`;
-      el.classList.toggle("is-light", this.ttfLightBg);
+    this.container.querySelectorAll(".line-card").forEach((card) => {
+      const strip = card.querySelector(".reverse-ttf-strip");
+      if (strip) strip.classList.toggle("is-light", this.ttfLightBg);
+      const ln = this.getLine(card.dataset.lineId);
+      if (ln) this._refreshReverseTTF(card, ln);
     });
     this.container.querySelectorAll(".ttf-size-range").forEach((el) => { el.value = String(this.ttfFontSize); });
     this.container.querySelectorAll(".ttf-track-range").forEach((el) => { el.value = String(this.ttfLetterSpacing); });
@@ -402,14 +553,22 @@ export class LatticeUI {
     const fontId = ln.font || "federation";
     const fontMeta = FONTS[fontId] || FONTS.federation;
     const txt = ln.editedText ?? ln.text ?? "";
-    strip.style.fontFamily = `'${fontMeta.cssFamily}', sans-serif`;
     const tag = card.querySelector(".proof-ttf-tag");
     if (tag) tag.textContent = `${fontMeta.shortName} TTF`;
+
+    const canvas = strip.querySelector(".reverse-ttf-canvas");
+    const placeholder = strip.querySelector(".ttf-placeholder");
     const rendered = formatTextForReverseTTF(fontId, txt);
-    if (rendered) {
-      strip.textContent = rendered;
+    if (rendered && canvas) {
+      if (placeholder) placeholder.hidden = true;
+      drawTtfLineCanvas(canvas, rendered, fontId, {
+        fontSize: this.ttfFontSize,
+        letterSpacing: this.ttfLetterSpacing,
+        color: this._getReverseStripInkColor(),
+      });
     } else {
-      strip.innerHTML = '<span class="ttf-placeholder">反向 TTF 实时对照区</span>';
+      if (canvas) canvas.hidden = true;
+      if (placeholder) placeholder.hidden = false;
     }
   }
 
@@ -456,12 +615,20 @@ export class LatticeUI {
       if (c.is_space) {
         btn.innerHTML = `<span class="char-glyph-val">${escapeHtml(displayCh)}</span>`;
       } else {
-        const wuwaGlyph = formatTextForReverseTTF(fontId, c.ch);
         btn.innerHTML = `
-          <span class="char-ttf-val" style="font-family: '${fontMeta.cssFamily}', sans-serif;">${escapeHtml(wuwaGlyph)}</span>
+          <canvas class="char-ttf-canvas" aria-hidden="true"></canvas>
           <span class="char-glyph-val">${escapeHtml(displayCh)}</span>
           <span class="char-prob-val">${pct}</span>
         `;
+        const glyphCv = btn.querySelector(".char-ttf-canvas");
+        glyphCv.dataset.glyphChar = c.ch;
+        glyphCv.dataset.glyphProb = String(c.prob);
+        drawTtfGlyphCanvas(glyphCv, c.ch, fontId, {
+          cssW: 24,
+          cssH: 20,
+          fontSize: 16,
+          color: this._getCharGlyphInkColor(c.prob),
+        });
       }
 
       btn.addEventListener("mouseenter", () => this._drawRectifiedStrip(stripCanvas, ln, idx));
@@ -488,11 +655,10 @@ export class LatticeUI {
     const top3Html = top3.map((cand, i) => {
       const pct = Math.round((cand.prob || 0) * 100);
       const isCurr = cand.ch === chObj.ch;
-      const glyphChar = formatTextForReverseTTF(fontId, cand.ch);
       return `
         <button type="button" class="pop-cand-btn${isCurr ? " is-current" : ""}" data-pick-ch="${escapeHtml(cand.ch)}">
           <span class="pop-cand-rank">#${i + 1}</span>
-          <span class="pop-cand-wuwa" style="font-family: '${fontMeta.cssFamily}', sans-serif;">${escapeHtml(glyphChar)}</span>
+          <span class="pop-cand-wuwa"><canvas class="pop-cand-canvas" data-cand-ch="${escapeHtml(cand.ch)}" aria-hidden="true"></canvas></span>
           <span class="pop-cand-real">${escapeHtml(cand.ch === " " ? "空格" : cand.ch)}</span>
           <span class="pop-cand-bar-wrap"><span class="pop-cand-bar" style="width:${pct}%"></span></span>
           <span class="pop-cand-pct">${pct}%</span>
@@ -516,8 +682,9 @@ export class LatticeUI {
         </div>
       </div>
       <div class="pop-custom-row">
-        <span class="pop-custom-preview" title="输入字符对应的 ${escapeHtml(fontMeta.shortName)} TTF 字形"
-              style="font-family: '${fontMeta.cssFamily}', sans-serif;">${escapeHtml(formatTextForReverseTTF(fontId, chObj.ch))}</span>
+        <span class="pop-custom-preview" title="输入字符对应的 ${escapeHtml(fontMeta.shortName)} TTF 字形">
+          <canvas class="pop-custom-canvas" aria-hidden="true"></canvas>
+        </span>
         <input type="text" class="pop-custom-input" maxlength="4" value="${escapeHtml(chObj.ch)}" placeholder="手动输入字符">
         <button type="button" class="btn-mini btn-accent" data-pop-action="apply-custom">替换</button>
         <button type="button" class="btn-mini" data-pop-action="insert-after" title="在此字后插入新字符">后插</button>
@@ -525,9 +692,19 @@ export class LatticeUI {
       </div>
     `;
 
-    // Render magnified single-character crop sliced directly from rectified strip via x_span!
+    // Render magnified single-character crop & CSS-immune HiDPI candidate TTF glyphs
     const cropCanvas = this.popover.querySelector(".pop-crop-canvas");
     this._drawSingleCharCrop(cropCanvas, ln, chObj);
+
+    const popInkColor = resolveCssColor("--ink-1", this.theme === "dark" ? "#eef1f6" : "#18181b");
+    this.popover.querySelectorAll(".pop-cand-canvas").forEach((cv) => {
+      drawTtfGlyphCanvas(cv, cv.dataset.candCh || "", fontId, {
+        cssW: 28,
+        cssH: 26,
+        fontSize: 19,
+        color: popInkColor,
+      });
+    });
 
     // Wire events
     this.popover.querySelector(".pop-close").addEventListener("click", () => this.closePopover());
@@ -539,12 +716,17 @@ export class LatticeUI {
     });
 
     const customInput = this.popover.querySelector(".pop-custom-input");
-    const customPreview = this.popover.querySelector(".pop-custom-preview");
-    customInput.addEventListener("input", () => {
-      if (customPreview) {
-        customPreview.textContent = formatTextForReverseTTF(fontId, customInput.value);
-      }
-    });
+    const customCanvas = this.popover.querySelector(".pop-custom-canvas");
+    const redrawCustomPreview = () => {
+      drawTtfGlyphCanvas(customCanvas, customInput.value, fontId, {
+        cssW: 30,
+        cssH: 26,
+        fontSize: 18,
+        color: popInkColor,
+      });
+    };
+    redrawCustomPreview();
+    customInput.addEventListener("input", redrawCustomPreview);
     const applyCustom = () => {
       const val = customInput.value;
       if (val.length > 0) {
