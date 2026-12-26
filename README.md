@@ -78,3 +78,11 @@ python -m http.server 8080
 
 - 鸣潮文字转换架构出自 **《[鸣潮百科](https://wuwa.huijiwiki.com/)》[协作组](https://github.com/WuWaPedia)** [WuWaFontConverter](https://github.com/WuWaPedia/WuWaFontConverter)，字体文件来[鸟居枫](https://space.bilibili.com/10599)、[言语关系](https://space.bilibili.com/379335206)。
 - 本项目代码采用 [MIT License](LICENSE) 开源。
+<hr>
+<p align="center">
+  <strong>欢迎关注<a href="https://wuwa.huijiwiki.com/wiki/首页">《鸣潮百科》灰机wiki</a></strong><br>
+  <a href="https://wuwa.huijiwiki.com/wiki/首页">
+    <img src="https://raw.githubusercontent.com/WuWaPedia/.github/refs/heads/main/profile/MCBK-Shurikenmaru.png" alt="鸣潮百科">
+  </a>
+</p>
+<p align="center"><strong>玩家共建的百科全书 · 索拉里斯的<a href="https://wuwa.huijiwiki.com/wiki/分类:杂谈" title="分类:杂谈">杂学</a>中心</strong></p>
