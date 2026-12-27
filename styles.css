@@ -414,6 +414,7 @@ html.is-embed .app-shell {
 
 .settings-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -1040,10 +1041,12 @@ html.is-embed .panel-paper { max-height: none; }
 }
 
 .rect-strip-canvas {
+  height: 36px;
+  min-height: 28px;
   max-height: 44px;
-  max-width: 100%;
-  height: auto;
   width: auto;
+  max-width: none;
+  flex-shrink: 0;
   border-radius: 4px;
   cursor: crosshair;
   display: block;
@@ -1070,6 +1073,10 @@ html.is-embed .panel-paper { max-height: none; }
   display: block;
   flex-shrink: 0;
 }
+.is-vertical .proof-row-tag { flex-basis: 86px; text-align: right; }
+.is-vertical .rect-strip-canvas { height: auto; max-height: 44px; max-width: 100%; }
+.is-vertical .reverse-ttf-strip { padding-inline: 0; }
+.is-vertical .reverse-ttf-canvas { max-width: 100%; }
 .reverse-ttf-canvas[hidden],
 .ttf-placeholder[hidden] {
   display: none;
@@ -1465,6 +1472,11 @@ html.is-embed .panel-paper { max-height: none; }
 /* ==========================================================================
    Responsive Breakpoints (Tablet & Dedicated Mobile Touch Layout)
    ========================================================================== */
+@media (min-width: 981px) and (max-width: 1120px) {
+  .floating-dock .dock-btn:not(.dock-btn-sq),
+  .floating-dock .seg-btn { padding-inline: 5px; }
+}
+
 @media (max-width: 980px) {
   .top-bar {
     flex-wrap: wrap;
@@ -1544,7 +1556,7 @@ html.is-embed .panel-paper { max-height: none; }
     order: 3;
     width: 100%;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: 1fr 1.35fr repeat(3, 1fr);
     gap: 6px;
   }
   .dock-group-edit .dock-btn {

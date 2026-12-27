@@ -57,8 +57,8 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="./fonts/fonts.css?v=3">
-  <link rel="stylesheet" href="./styles.css?v=3">
+  <link rel="stylesheet" href="./fonts/fonts.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=4">
   <style>
     /* Top-bar wiki link (mirrors WuWaFontConverter .nav-tag) */
     .brand-wiki-link {
@@ -178,6 +178,10 @@
                 <input type="checkbox" id="chk-doc-vote" checked>
                 <span>多行软投票</span>
               </label>
+              <label class="toggle-inline" title="对高度不足 14 像素的微小文字进行双三次放大和轻度锐化">
+                <input type="checkbox" id="chk-micro-enhance" checked>
+                <span>微字增强</span>
+              </label>
               <span id="cache-summary-pill" class="cache-pill" title="已缓存到浏览器 IndexedDB 的 ONNX 模型">缓存 0 MB</span>
             </div>
             <div id="font-meta-note" class="font-meta-note"></div>
@@ -271,6 +275,7 @@
           <div class="dock-group dock-group-edit">
             <button type="button" id="btn-add-quad" class="dock-btn" title="添加新的 4 点选框">+框</button>
             <button type="button" id="btn-auto-detect" class="dock-btn dock-btn-accent" title="用 DBNet (det.onnx) 自动检出文本框">自动检测</button>
+            <button type="button" id="btn-split-lines" class="dock-btn" title="将包含多行文字的选框自动拆分为单行" disabled>拆行</button>
             <button type="button" id="btn-rect-reset" class="dock-btn" title="将当前选框重置为水平矩形" disabled>拉正</button>
             <button type="button" id="btn-clear-quads" class="dock-btn" title="清空画布上全部选框" disabled>清空</button>
           </div>
@@ -365,6 +370,6 @@
       ]
     };
   </script>
-  <script type="module" src="./app.js?v=3"></script>
+  <script type="module" src="./app.js?v=4"></script>
 </body>
 </html>

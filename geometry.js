@@ -161,10 +161,10 @@ export function sortQuadsReadingOrder(quads) {
 }
 
 /**
- * Estimate crisp rectified horizontal strip size `(width, height)` for a 4-point quad.
+ * Estimate crisp rectified strip size `(width, height)` for a 4-point quad.
  * Preserves aspect ratio; upscales tiny crops to `minHeight` so UI strips look sharp.
  */
-export function estimateRectifiedSize(quad, { minHeight = 56, maxHeight = 96, minWidth = 32, maxWidth = 4096 } = {}) {
+export function estimateRectifiedSize(quad, { minHeight = 56, maxHeight = 96, minWidth = 32, maxWidth = 8192, maxVerticalHeight = 2048 } = {}) {
   const topW = Math.hypot(quad[1][0] - quad[0][0], quad[1][1] - quad[0][1]);
   const botW = Math.hypot(quad[2][0] - quad[3][0], quad[2][1] - quad[3][1]);
   const leftH = Math.hypot(quad[3][0] - quad[0][0], quad[3][1] - quad[0][1]);
@@ -172,13 +172,20 @@ export function estimateRectifiedSize(quad, { minHeight = 56, maxHeight = 96, mi
   const rawW = Math.max(1, Math.max(topW, botW));
   const rawH = Math.max(1, Math.max(leftH, rightH));
 
+  const dimensions = { rawW, rawH, rawWidth: rawW, rawHeight: rawH, isVertical: rawH > 1.45 * rawW };
+  if (dimensions.isVertical) {
+    const width = Math.max(48, Math.min(160, Math.round(rawW)));
+    const height = Math.min(maxVerticalHeight, Math.round(rawH * width / rawW));
+    return { width, height, ...dimensions };
+  }
+
   let dstH = Math.round(rawH);
   if (dstH < minHeight) dstH = minHeight;
   if (dstH > maxHeight) dstH = maxHeight;
   const scale = dstH / rawH;
   let dstW = Math.round(rawW * scale);
   dstW = Math.max(minWidth, Math.min(maxWidth, dstW));
-  return { width: dstW, height: dstH, rawW, rawH };
+  return { width: dstW, height: dstH, ...dimensions };
 }
 
 /**
@@ -256,6 +263,284 @@ export function warpPerspectiveRGBA(srcRGBA, srcW, srcH, quad, dstW, dstH) {
     }
   }
   return out;
+}
+
+// Catmull-Rom weights for the four taps at floor(x) + [-1, 0, 1, 2].
+function cubicWeights(t, weights) {
+  weights[0] = -0.5 * t * (1 - t) ** 2;
+  weights[1] = 1 + t * t * (1.5 * t - 2.5);
+  weights[2] = t * (0.5 + t * (2 - 1.5 * t));
+  weights[3] = -0.5 * t * t * (1 - t);
+}
+
+export function warpPerspectiveRGBABicubic(src, srcW, srcH, quad, dstW, dstH) {
+  const m = computeHomography([[0, 0], [dstW - 1, 0], [dstW - 1, dstH - 1], [0, dstH - 1]], quad);
+  if (!m) return warpPerspectiveRGBA(src, srcW, srcH, quad, dstW, dstH);
+  const out = new Uint8ClampedArray(dstW * dstH * 4);
+  const wx = new Float64Array(4), wy = new Float64Array(4);
+  const cols = new Int32Array(4);
+  for (let y = 0, o = 0; y < dstH; y++) {
+    for (let x = 0; x < dstW; x++, o += 4) {
+      const den = m[6] * x + m[7] * y + m[8];
+      const sx = (m[0] * x + m[1] * y + m[2]) / den;
+      const sy = (m[3] * x + m[4] * y + m[5]) / den;
+      const ix = Math.floor(sx), iy = Math.floor(sy);
+      cubicWeights(sx - ix, wx);
+      cubicWeights(sy - iy, wy);
+      for (let k = 0; k < 4; k++) cols[k] = 4 * Math.min(srcW - 1, Math.max(0, ix + k - 1));
+      let r = 0, g = 0, b = 0;
+      for (let j = 0; j < 4; j++) {
+        const row = 4 * srcW * Math.min(srcH - 1, Math.max(0, iy + j - 1));
+        for (let k = 0; k < 4; k++) {
+          const i = row + cols[k], weight = wx[k] * wy[j];
+          r += weight * src[i];
+          g += weight * src[i + 1];
+          b += weight * src[i + 2];
+        }
+      }
+      out[o] = r;
+      out[o + 1] = g;
+      out[o + 2] = b;
+      out[o + 3] = 255;
+    }
+  }
+  return out;
+}
+
+// Constrain sharpening to the local range so that stroke edges don't acquire halos.
+export function applyMildUnsharpRGBA(rgba, w, h, amount = 0.45) {
+  const out = new Uint8ClampedArray(rgba);
+  const stride = w * 4;
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      for (let c = 0; c < 3; c++) {
+        const i = y * stride + x * 4 + c;
+        const a = rgba[i - stride], b = rgba[i + stride], l = rgba[i - 4], r = rgba[i + 4];
+        const v = rgba[i], sharp = v + amount * (v - (a + b + l + r) / 4);
+        out[i] = Math.min(Math.max(v, a, b, l, r), Math.max(Math.min(v, a, b, l, r), sharp));
+      }
+    }
+  }
+  return out;
+}
+
+function rotateQuarterTurn(rgba, w, h, clockwise) {
+  const out = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      const o = 4 * (clockwise ? x * h + h - 1 - y : (w - 1 - x) * h + y);
+      for (let c = 0; c < 4; c++) out[o + c] = rgba[i + c];
+    }
+  }
+  return out;
+}
+
+export function rotateRGBA90CW(rgba, w, h) {
+  return rotateQuarterTurn(rgba, w, h, true);
+}
+
+export function rotateRGBA90CCW(rgba, w, h) {
+  return rotateQuarterTurn(rgba, w, h, false);
+}
+
+function percentileBin(hist, count, fraction) {
+  let remaining = Math.ceil(count * fraction);
+  for (let i = 0; i < hist.length; i++) {
+    remaining -= hist[i];
+    if (remaining <= 0) return i;
+  }
+  return hist.length - 1;
+}
+
+function luminance(rgba, i) {
+  return Math.round(0.299 * rgba[i] + 0.587 * rgba[i + 1] + 0.114 * rgba[i + 2]);
+}
+
+function smoothRows(values, radius) {
+  return values.map((_, y) => {
+    const start = Math.max(0, y - radius), end = Math.min(values.length, y + radius + 1);
+    let sum = 0;
+    for (let i = start; i < end; i++) sum += values[i];
+    return sum / (end - start);
+  });
+}
+
+// Bands are half-open [top, bottom), including when the stroke touches the last row.
+function activeBands(rows, threshold, minGap) {
+  const bands = [];
+  for (let y = 0; y < rows.length;) {
+    if (rows[y] < threshold) {
+      y++;
+      continue;
+    }
+    const start = y;
+    while (y < rows.length && rows[y] >= threshold) y++;
+    const last = bands[bands.length - 1];
+    if (last && start - last[1] < minGap) last[1] = y;
+    else bands.push([start, y]);
+  }
+  return bands;
+}
+
+export function repackVerticalStackedRGBA(rgba, w, h) {
+  if (w < 2 || h < 8) return null;
+  const x0 = w >= 24 ? Math.round(0.11 * w) : 0, roiW = w - 2 * x0;
+  const gray = new Uint8Array(roiW * h);
+  const hist = new Uint32Array(256);
+  const border = Array.from({ length: 3 }, () => new Uint32Array(256));
+  let count = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < roiW; x++) {
+      const i = 4 * (y * w + x0 + x);
+      const v = luminance(rgba, i);
+      gray[y * roiW + x] = v;
+      hist[v]++;
+      if (x === 0 || x === roiW - 1 || y === 0 || y === h - 1) {
+        for (let c = 0; c < 3; c++) border[c][rgba[i + c]]++;
+        count++;
+      }
+    }
+  }
+  const med = percentileBin(hist, gray.length, 0.5);
+  hist.fill(0);
+  for (const v of gray) hist[Math.abs(v - med)]++;
+  const threshold = Math.max(8, percentileBin(hist, gray.length, 0.86));
+  // If one polarity dominates the core, reject opposite-polarity bezel and shadow details.
+  let bright = 0, dark = 0;
+  for (const v of gray) {
+    if (v - med >= threshold) bright++;
+    if (med - v >= threshold) dark++;
+  }
+  const core = new Uint8Array(gray.length);
+  const rows = new Float32Array(h);
+  for (let i = 0; i < gray.length; i++) {
+    const diff = gray[i] - med;
+    if ((diff >= threshold && bright * 2 >= dark) || (diff <= -threshold && dark * 2 >= bright)) {
+      core[i] = 1;
+      rows[Math.floor(i / roiW)]++;
+    }
+  }
+
+  const density = smoothRows(rows, 2);
+  const bands = [];
+  function splitBand(top, bottom) {
+    const size = bottom - top;
+    if (size < Math.max(4, roiW * 0.22)) return;
+    if (size > 1.55 * roiW) {
+      const margin = Math.ceil(size * 0.22);
+      let cut = Math.floor((top + bottom) / 2);
+      for (let y = top + margin; y < bottom - margin; y++) {
+        if (density[y] < density[cut]) cut = y;
+      }
+      splitBand(top, cut);
+      splitBand(cut, bottom);
+    } else {
+      bands.push([top, bottom]);
+    }
+  }
+  for (const [top, bottom] of activeBands(density, Math.max(1, roiW * 0.032), 2)) splitBand(top, bottom);
+
+  const glyphs = [];
+  const cellH = 64, padX = 12, height = cellH + 16;
+  let width = padX;
+  for (const [top, bottom] of bands) {
+    const cols = new Uint16Array(roiW);
+    for (let y = top; y < bottom; y++) {
+      for (let x = 0; x < roiW; x++) cols[x] += core[y * roiW + x];
+    }
+    const minCount = Math.max(2, (bottom - top) * 0.04);
+    let left = 0, right = roiW;
+    while (left < right && cols[left] < minCount) left++;
+    while (right > left && cols[right - 1] < minCount) right--;
+    if (right <= left) continue;
+    left = Math.max(0, left + x0 - 4);
+    right = Math.min(w, right + x0 + 4);
+    const dstW = Math.max(2, Math.round(cellH * (right - left) / (bottom - top)));
+    glyphs.push({ top, bottom, left, right, dstW });
+    width += dstW + padX;
+    if (width > 8192) return null;
+  }
+  if (glyphs.length < 2) return null;
+  const out = new Uint8ClampedArray(width * height * 4);
+  const bg = [...border.map(channel => percentileBin(channel, count, 0.5)), 255];
+  for (let i = 0; i < out.length; i += 4) out.set(bg, i);
+  let cursor = padX;
+  for (const { top, bottom, left, right, dstW } of glyphs) {
+    const quad = [[left, top], [right - 1, top], [right - 1, bottom - 1], [left, bottom - 1]];
+    const cell = warpPerspectiveRGBA(rgba, w, h, quad, dstW, cellH);
+    for (let y = 0; y < cellH; y++) {
+      out.set(cell.subarray(y * dstW * 4, (y + 1) * dstW * 4), ((y + 8) * width + cursor) * 4);
+    }
+    cursor += dstW + padX;
+  }
+  return { rgba: out, width, height, glyphCount: glyphs.length };
+}
+
+// Use row-local contrast to tolerate backgrounds with a vertical brightness gradient.
+export function detectHorizontalLineBandsRGBA(rgba, w, h) {
+  if (w < 12 || h < 10) return [];
+  const margin = Math.floor(w * 0.015), n = w - 2 * margin;
+  const row = new Uint8Array(n), hist = new Uint32Array(256);
+  const scores = new Float32Array(h), spans = new Uint32Array(h);
+  for (let y = 0; y < h; y++) {
+    hist.fill(0);
+    for (let x = 0; x < n; x++) {
+      row[x] = luminance(rgba, (y * w + x + margin) * 4);
+      hist[row[x]]++;
+    }
+    const med = percentileBin(hist, n, 0.5);
+    hist.fill(0);
+    for (let x = 0; x < n; x++) {
+      row[x] = Math.abs(row[x] - med);
+      hist[row[x]]++;
+    }
+    const peak = percentileBin(hist, n, 0.95);
+    const threshold = Math.max(8, 0.6 * peak);
+    let count = 0, first = n, last = -1;
+    for (let x = 0; x < n; x++) {
+      if (row[x] < threshold) continue;
+      first = Math.min(x, first);
+      last = x;
+      count++;
+    }
+    if (count >= Math.max(3, 0.04 * n)) {
+      scores[y] = peak * Math.sqrt(count / n);
+      spans[y] = last - first + 1;
+    }
+  }
+  const sorted = scores.slice().sort();
+  const baseline = sorted[Math.floor(h * 0.15)];
+  const density = smoothRows(scores.map(v => Math.max(0, v - baseline)), 1);
+  const peak = Math.max(...density);
+  if (peak < 3) return [];
+  const candidates = activeBands(density, 0.22 * peak, 2);
+  const bands = [];
+  for (let [top, bottom] of candidates) {
+    // Remove artificial shoulders introduced by smoothing, especially on 7px micro-text.
+    while (top < bottom && scores[top] <= baseline + peak * 0.18) top++;
+    while (bottom > top && scores[bottom - 1] <= baseline + peak * 0.18) bottom--;
+    const size = bottom - top;
+    if (size < 4 || Math.max(...spans.subarray(top, bottom)) < Math.max(size * 2, n * 0.18)) continue;
+    const localPeak = Math.max(...density.subarray(top, bottom));
+    const prev = bands[bands.length - 1];
+    if (prev) {
+      const valley = Math.min(...density.subarray(prev.bottom, top));
+      if (valley >= 0.25 * Math.min(prev.peak, localPeak)) {
+        prev.bottom = bottom;
+        prev.peak = Math.max(prev.peak, localPeak);
+        continue;
+      }
+    }
+    bands.push({ top, bottom, peak: localPeak });
+  }
+  if (bands.length < 2) return [];
+  return bands.map(({ top, bottom }, i) => {
+    const pad = 0.18 * (bottom - top);
+    const lo = i ? (bands[i - 1].bottom + top) / 2 : 0;
+    const hi = i + 1 < bands.length ? (bottom + bands[i + 1].top) / 2 : h;
+    return [Math.max(lo, top - pad) / h, Math.min(hi, bottom + pad) / h];
+  });
 }
 
 /**

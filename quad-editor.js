@@ -14,7 +14,9 @@ import {
   orderQuadClockwise,
   sortQuadsReadingOrder,
   warpPerspectiveRGBA,
-} from "./geometry.js";
+  warpPerspectiveRGBABicubic,
+  applyMildUnsharpRGBA,
+} from "./geometry.js?v=4";
 
 const CORNER_LABELS = ["1", "2", "3", "4"];
 
@@ -38,6 +40,7 @@ export class QuadEditor {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
     this.callbacks = callbacks;
+    this.microEnhance = true;
 
     this.image = null;
     this.imgW = 0;
@@ -270,6 +273,26 @@ export class QuadEditor {
     return q;
   }
 
+  splitQuadIntoLines(id, yFracBands) {
+    const index = this.quads.findIndex(q => q.id === id);
+    if (index < 0 || yFracBands.length < 2) return [];
+    const [tl, tr, br, bl] = this.quads[index].quad;
+    const lerp = (a, b, t) => [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+    const children = yFracBands.map(([top, bottom]) => ({
+      id: `q_${this.nextQuadSeq++}`,
+      quad: [lerp(tl, bl, top), lerp(tr, br, top), lerp(tr, br, bottom), lerp(tl, bl, bottom)],
+      source: "manual",
+      status: null,
+      label: "",
+    }));
+    this.quads.splice(index, 1, ...children);
+    this.selectedId = children[0].id;
+    this.render();
+    this.callbacks.onQuadsChanged?.(this.quads, { reason: "split", id });
+    this.callbacks.onSelectQuad?.(this.selectedId);
+    return children;
+  }
+
   addDefaultQuad() {
     if (!this.image) return null;
     const offset = (this.quads.length % 5) * Math.min(28, this.imgH * 0.06);
@@ -382,23 +405,28 @@ export class QuadEditor {
   /**
    * Rectify a single quad via exact 4-point Homography into an RGBA horizontal strip.
    */
-  rectifyQuad(id) {
+  rectifyQuad(id, { forSplit = false } = {}) {
     if (!this.srcRGBA) return null;
     const q = this.quads.find((item) => item.id === id);
     if (!q) return null;
-    const { width, height } = estimateRectifiedSize(q.quad, {
-      minHeight: 56,
-      maxHeight: 96,
-      minWidth: 32,
-      maxWidth: 960,
+    const { width, height, rawWidth, rawHeight, isVertical } = estimateRectifiedSize(q.quad, {
+      minHeight: forSplit ? 2 : 56,
+      maxHeight: forSplit ? 1024 : 96,
+      maxVerticalHeight: forSplit ? 1024 : 2048,
+      maxWidth: 8192,
     });
-    const rgba = warpPerspectiveRGBA(this.srcRGBA, this.imgW, this.imgH, q.quad, width, height);
+    const enhance = !forSplit && this.microEnhance && rawHeight < 14;
+    const warp = enhance ? warpPerspectiveRGBABicubic : warpPerspectiveRGBA;
+    const rgba = warp(this.srcRGBA, this.imgW, this.imgH, q.quad, width, height);
     return {
       id: q.id,
       quad: q.quad.map((p) => [p[0], p[1]]),
-      rgba,
+      rgba: enhance ? applyMildUnsharpRGBA(rgba, width, height) : rgba,
       width,
       height,
+      rawWidth,
+      rawHeight,
+      isVertical,
     };
   }
 

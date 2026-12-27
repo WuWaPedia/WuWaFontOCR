@@ -14,8 +14,9 @@ import {
   getFontDisplayName,
   resolveFontParam,
 } from "./font-meta.js";
-import { LatticeUI } from "./lattice-ui.js?v=3";
-import { QuadEditor } from "./quad-editor.js";
+import { LatticeUI } from "./lattice-ui.js?v=4";
+import { QuadEditor } from "./quad-editor.js?v=4";
+import { detectHorizontalLineBandsRGBA, estimateRectifiedSize } from "./geometry.js?v=4";
 
 const STORAGE_KEY_CUSTOM_MODELS = "wuwa_ocr_custom_models_v1";
 const STORAGE_KEY_THEME = "wuwa_ocr_theme_v1";
@@ -114,7 +115,7 @@ class WorkerClient {
     this.handlers = handlers;
     this.nextId = 1;
     this.pending = new Map();
-    this.worker = new Worker(new URL("./ocr-worker.js", import.meta.url), {
+    this.worker = new Worker(new URL("./ocr-worker.js?v=4", import.meta.url), {
       type: "module",
     });
 
@@ -331,6 +332,7 @@ const dom = {
   imageDimLabel: document.getElementById("image-dim-label"),
   quadCountLabel: document.getElementById("quad-count-label"),
   toolHintLabel: document.getElementById("tool-hint-label"),
+  btnSplitLines: document.getElementById("btn-split-lines"),
   btnRectReset: document.getElementById("btn-rect-reset"),
   btnClearQuads: document.getElementById("btn-clear-quads"),
   btnZoomOut: document.getElementById("btn-zoom-out"),
@@ -339,6 +341,7 @@ const dom = {
   zoomPctLabel: document.getElementById("zoom-pct-label"),
 
   timingPill: document.getElementById("timing-pill"),
+  chkMicroEnhance: document.getElementById("chk-micro-enhance"),
   chkDocVote: document.getElementById("chk-doc-vote"),
   btnCopyText: document.getElementById("btn-copy-text"),
   btnCopyMd: document.getElementById("btn-copy-md"),
@@ -454,6 +457,7 @@ function updateActionButtonStates() {
   const hasAnyText = state.lines.some((ln) => (ln.editedText ?? ln.text ?? "").trim().length > 0);
 
   dom.btnAddQuad.disabled = !hasImg || state.busy;
+  dom.btnSplitLines.disabled = !hasSelected || state.busy;
   dom.btnRectReset.disabled = !hasSelected || state.busy;
   dom.btnClearQuads.disabled = !hasQuads || state.busy;
   dom.btnZoomIn.disabled = !hasImg;
@@ -729,6 +733,11 @@ const quadEditor = new QuadEditor(dom.quadCanvas, {
     ln.quad = q.quad.map((p) => [p[0], p[1]]);
     ln.strip = quadEditor.rectifyQuad(q.id);
     ln.rotated_180 = false;
+    if (ln.vertical_mode) {
+      ln.vertical_mode = null;
+      ln.chars = [];
+      latticeUI.setLines(state.lines, state.selectedLineId);
+    }
     latticeUI.updateLineStripPreview(q.id, ln.strip);
   },
 });
@@ -888,6 +897,24 @@ async function runAutoDetect({ autoRecognize = false } = {}) {
     );
     setDownloadProgress(false);
 
+    // A cropped sign may yield one very tight box or a column of fragments. Keep
+    // the surrounding bezel for the stacker's background and glyph-size estimates.
+    const tallCrop = img.height > img.width * 1.45;
+    const singleColumn = img.height > img.width * 2.5 && res.boxes?.every(({ quad }) => {
+      const { rawWidth, isVertical } = estimateRectifiedSize(quad);
+      const center = quad.reduce((sum, p) => sum + p[0], 0) / 4;
+      return (isVertical || rawWidth < img.width * 0.8) && Math.abs(center - img.width / 2) < img.width * 0.25;
+    });
+    if ((tallCrop && !res.boxes?.length) || singleColumn) {
+      quadEditor.setDetectedQuads([{ quad: fullImageQuad(img.width, img.height) }]);
+      restoreReadyStatus("已按整图识别竖排选框");
+      if (autoRecognize && state.workerReady) {
+        state.busy = false;
+        await recognizeLines(null, state.selectedFont);
+      }
+      return;
+    }
+
     if (!res.boxes?.length) {
       showToast("未自动检测到文本框，请直接拖拽画面手动框选", "warn", 3000);
       if (!quadEditor.quads.length) {
@@ -1012,6 +1039,11 @@ async function recognizeLines(targetLineIds = null, fontModeOverride = null) {
       ln.confidence = rec.confidence;
       ln.mean_char_prob = rec.mean_char_prob;
       ln.min_char_prob = rec.min_char_prob;
+      ln.vertical_mode = rec.vertical_mode || null;
+      if (rec.display_strip) {
+        const { rgba, width, height } = rec.display_strip;
+        ln.strip = { rgba: new Uint8ClampedArray(rgba), width, height };
+      }
       ln.rotated_180 = Boolean(rec.rotated_180);
       ln.dual_run = Boolean(rec.dual_run);
       ln.bbox = rec.bbox;
@@ -1056,6 +1088,10 @@ function restoreReadyStatus(message, dotState = "ready") {
 // 7. Image Input Pipeline (File / Drag-Drop / Clipboard Ctrl+V / Sample)
 // ---------------------------------------------------------------------------
 
+function fullImageQuad(w, h) {
+  return [[0, 0], [w - 1, 0], [w - 1, h - 1], [0, h - 1]];
+}
+
 function addSmartInitialQuad() {
   if (!quadEditor.hasImage()) return;
   const w = quadEditor.imgW;
@@ -1063,7 +1099,9 @@ function addSmartInitialQuad() {
   const aspect = w / Math.max(1, h);
 
   // If the pasted image is already a cropped text strip, wrap the whole strip cleanly
-  if (aspect >= 2.1 || h <= 180) {
+  if (h > 1.45 * w) {
+    quadEditor.addQuad(fullImageQuad(w, h));
+  } else if (aspect >= 2.1 || h <= 180) {
     const mx = Math.max(2, Math.round(w * 0.02));
     const my = Math.max(2, Math.round(h * 0.04));
     quadEditor.addQuad(
@@ -1088,7 +1126,7 @@ async function handleImageSourceLoaded(imgEl, meta = {}) {
     await runAutoDetect({ autoRecognize: true });
   } else {
     addSmartInitialQuad();
-    const isStrip = quadEditor.imgW / Math.max(1, quadEditor.imgH) >= 2.1 || quadEditor.imgH <= 180;
+    const isStrip = quadEditor.imgH > quadEditor.imgW * 1.45 || quadEditor.imgW / Math.max(1, quadEditor.imgH) >= 2.1 || quadEditor.imgH <= 180;
     if (isStrip && state.workerReady) {
       await recognizeLines(null, state.selectedFont);
     } else if (!state.detAvailable) {
@@ -1246,6 +1284,28 @@ dom.canvasStage.addEventListener("drop", (e) => {
 dom.btnAddQuad.addEventListener("click", () => quadEditor.addDefaultQuad());
 dom.btnAutoDetect.addEventListener("click", () => runAutoDetect({ autoRecognize: true }));
 dom.btnRecognizeAll.addEventListener("click", () => recognizeLines(null, state.selectedFont));
+
+dom.chkMicroEnhance.addEventListener("change", () => {
+  quadEditor.microEnhance = dom.chkMicroEnhance.checked;
+  for (const ln of state.lines) {
+    if (ln.strip?.rawHeight < 14) latticeUI.updateLineStripPreview(ln.id, quadEditor.rectifyQuad(ln.id));
+  }
+});
+
+dom.btnSplitLines.addEventListener("click", async () => {
+  const id = quadEditor.selectedId;
+  if (!id || state.busy) return;
+  const strip = quadEditor.rectifyQuad(id, { forSplit: true });
+  if (!strip) return;
+  const bands = detectHorizontalLineBandsRGBA(strip.rgba, strip.width, strip.height);
+  if (bands.length < 2) {
+    showToast("未找到分隔清晰的多行文字，请调整选框", "warn");
+    return;
+  }
+  const children = quadEditor.splitQuadIntoLines(id, bands);
+  showToast(`已拆分为 ${children.length} 行`, "ok");
+  if (state.workerReady) await recognizeLines(children.map(q => q.id), state.selectedFont);
+});
 
 dom.btnRectReset.addEventListener("click", () => {
   if (quadEditor.selectedId) quadEditor.resetQuadToRect(quadEditor.selectedId);

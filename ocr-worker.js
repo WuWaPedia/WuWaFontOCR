@@ -22,10 +22,13 @@ import {
   preprocessRecRGBA,
   preprocessRouterRGBA,
   quadToBBox,
+  repackVerticalStackedRGBA,
+  rotateRGBA90CW,
+  rotateRGBA90CCW,
   rotateRGBA180,
   softmaxWithTemperature,
   sortQuadsReadingOrder,
-} from "./geometry.js";
+} from "./geometry.js?v=4";
 import { ModelCache } from "./model-cache.js";
 
 // Thresholds matching src/route2_ocr.py (Route 2 v3) exactly
@@ -474,6 +477,19 @@ async function runRecWithRot180(fontId, rgba, w, h, allowRot180 = true) {
   return best;
 }
 
+function orientationCandidates(strip) {
+  const { rgba, width: w, height: h } = strip;
+  if (h <= 1.45 * w) return [strip];
+  const stacked = repackVerticalStackedRGBA(rgba, w, h);
+  const candidates = [];
+  if (stacked) candidates.push({ ...strip, ...stacked, vertical_mode: "stacked" });
+  candidates.push(
+    { ...strip, width: h, height: w, rgba: rotateRGBA90CW(rgba, w, h), vertical_mode: "rot90_cw" },
+    { ...strip, width: h, height: w, rgba: rotateRGBA90CCW(rgba, w, h), vertical_mode: "rot90_ccw" }
+  );
+  return candidates;
+}
+
 function buildLineRecord({
   strip,
   lineNumber,
@@ -790,15 +806,13 @@ self.onmessage = async (event) => {
       }
 
       const forcedFont = fontMode && fontMode !== "auto" ? fontMode : null;
-      const prepared = strips.map((s) => ({
-        ...s,
-        rgba: new Uint8ClampedArray(s.rgba),
-      }));
+      const groups = strips.map(s => orientationCandidates({ ...s, rgba: new Uint8ClampedArray(s.rgba) }));
+      const prepared = groups.flat();
 
       // Stage 1: Router (always runs in auto mode; also runs silently if router already loaded in forced mode for OOD sanity check)
       const tRoute0 = performance.now();
       let routeList = null;
-      if (!forcedFont || sessions.has("router")) {
+      if (!forcedFont || sessions.has("router") || prepared.some(s => s.vertical_mode)) {
         try {
           routeList = await runRouterBatch(prepared);
         } catch (err) {
@@ -807,7 +821,9 @@ self.onmessage = async (event) => {
       }
       const routeMs = performance.now() - tRoute0;
 
-      const items = prepared.map((strip, idx) => {
+      let routeIndex = 0;
+      const groupedItems = groups.map(group => group.map(strip => {
+        const idx = routeIndex++;
         const routed = routeList ? routeList[idx] : null;
         const defaultProbs = Object.fromEntries(
           ROUTER_CLASSES.map((c) => [c, forcedFont && c === forcedFont ? 1.0 : 0.0])
@@ -819,8 +835,10 @@ self.onmessage = async (event) => {
           wuwaProb: routed ? routed.wuwaProb : 1.0,
           docVoteFont: null,
         };
-      });
+      }));
 
+      // Each source line gets at most one vote, even for a three-orientation sign.
+      const items = groupedItems.map(group => group.reduce((a, b) => a.wuwaProb >= b.wuwaProb ? a : b));
       if (!forcedFont && docFontVote && items.length >= 2) {
         applyDocFontVoting(items);
       }
@@ -853,6 +871,24 @@ self.onmessage = async (event) => {
           continue;
         }
 
+        let winner = null;
+        for (const candidate of groupedItems[i]) {
+          const result = await decodeCandidate(candidate, i + 1, forcedFont, availableSet, imgW, imgH);
+          const { strip, wuwaProb } = candidate;
+          const preferStack = strip.glyphCount >= 2 && wuwaProb >= 0.85;
+          const score = (forcedFont ? result.mean_char_prob : 0.45 * wuwaProb + 0.55 * result.mean_char_prob)
+            + (preferStack ? 0.005 : 0);
+          if (!winner || score > winner.score) winner = { score, result, strip };
+        }
+        const { result, strip } = winner;
+        if (strip.vertical_mode) {
+          result.vertical_mode = strip.vertical_mode;
+          result.display_strip = { rgba: strip.rgba.slice().buffer, width: strip.width, height: strip.height };
+        }
+        lines.push(result);
+      }
+
+      async function decodeCandidate(it, lineNumber, forcedFont, availableSet, imgW, imgH) {
         let targetFonts;
         let dualRun = false;
         const allowRescueTTA = Boolean(forcedFont) || it.wuwaProb >= 0.42;
@@ -884,10 +920,15 @@ self.onmessage = async (event) => {
 
         let bestChoice = null;
         for (const [fid, rprob] of targetFonts) {
-          const recOut = await runRecWithRot180(fid, it.strip.rgba, it.strip.width, it.strip.height, allowRescueTTA);
+          // Both quarter turns are already competing. Keep the decoded coordinates in
+          // the candidate's exact pixel space (no implicit second rotation or shear).
+          const { rgba, width, height, vertical_mode } = it.strip;
+          const recOut = vertical_mode
+            ? await runRecSmart(fid, rgba, width, height)
+            : await runRecWithRot180(fid, rgba, width, height, allowRescueTTA);
           const lineRec = buildLineRecord({
             strip: it.strip,
-            lineNumber: i + 1,
+            lineNumber,
             fontId: fid,
             recOut,
             fontProbs9: it.votedProbs,
@@ -904,9 +945,7 @@ self.onmessage = async (event) => {
           }
         }
 
-        if (bestChoice) {
-          lines.push(bestChoice.lineRec);
-        }
+        return bestChoice.lineRec;
       }
 
       const decodeMs = performance.now() - tDec0;

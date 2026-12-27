@@ -20,7 +20,7 @@ import {
   formatTextForReverseTTF,
   getFontDisplayName,
 } from "./font-meta.js";
-import { rotateRGBA180 } from "./geometry.js";
+import { rotateRGBA180 } from "./geometry.js?v=4";
 
 // Canvas-based HiDPI WuWa TTF glyph rendering — 100% immune to browser/extension CSS font overrides!
 const _loadedFontFamilies = new Set();
@@ -37,7 +37,7 @@ function ensureWuWaFont(cssFamily, fontSize, sampleText) {
     .catch(() => {});
 }
 
-function drawTtfLineCanvas(canvas, text, fontId, { fontSize = 28, letterSpacing = 2, color = "#eef1f6" } = {}) {
+function drawTtfLineCanvas(canvas, text, fontId, { fontSize = 28, letterSpacing = 2, color = "#eef1f6", alignment = null } = {}) {
   if (!canvas) return;
   const fontMeta = FONTS[fontId] || FONTS.federation;
   const cssFamily = fontMeta.cssFamily;
@@ -61,7 +61,13 @@ function drawTtfLineCanvas(canvas, text, fontId, { fontSize = 28, letterSpacing 
     });
     const padX = 4;
     const totalTrack = Math.max(0, glyphs.length - 1) * letterSpacing;
-    const cssW = Math.max(24, Math.ceil(widths.reduce((a, b) => a + b, 0) + totalTrack + padX * 2));
+    // Follow the horizontal candidate's CTC anchors until the user changes tracking
+    // or edits the text length. Both proof rows share the same responsive width.
+    const aligned = alignment && letterSpacing === 2 && alignment.chars.length === glyphs.length
+      && alignment.chars.every(c => c.x_span);
+    const cssW = aligned
+      ? alignment.width
+      : Math.max(24, Math.ceil(widths.reduce((a, b) => a + b, 0) + totalTrack + padX * 2));
     const cssH = Math.max(32, Math.ceil(fontSize * 1.38));
 
     canvas.width = Math.round(cssW * dpr);
@@ -81,6 +87,10 @@ function drawTtfLineCanvas(canvas, text, fontId, { fontSize = 28, letterSpacing 
     const midY = cssH * 0.52;
     for (let i = 0; i < glyphs.length; i++) {
       if (glyphs[i] !== " ") {
+        if (aligned) {
+          const [left, right] = alignment.chars[i].x_span;
+          x = ((left + right + 1) * cssW / alignment.stripWidth - widths[i]) / 2;
+        }
         ctx.fillText(glyphs[i], x, midY);
       }
       x += widths[i] + letterSpacing;
@@ -335,7 +345,7 @@ export class LatticeUI {
         ctx.fillRect(x0, 0, bw, h);
         ctx.strokeStyle = "#38bdf8";
         ctx.lineWidth = 2;
-        ctx.strokeRect(x0 + 0.5, 1, Math.max(1, bw - 1), h - 2);
+        ctx.strokeRect(x0 + 1, 1, Math.max(1, bw - 2), h - 2);
       } else {
         ctx.strokeStyle = ch.prob < 0.55 ? "rgba(220, 38, 38, 0.85)" : "rgba(217, 119, 6, 0.78)";
         ctx.lineWidth = 1.25;
@@ -351,6 +361,7 @@ export class LatticeUI {
     const card = document.createElement("article");
     card.className = `line-card${isSel ? " is-selected" : ""}${isCollapsed ? " is-collapsed" : ""}`;
     card.dataset.lineId = ln.id;
+    card.classList.toggle("is-vertical", Boolean(ln.vertical_mode));
 
     const fontId = ln.font || "federation";
     const fontMeta = FONTS[fontId] || FONTS.federation;
@@ -422,6 +433,7 @@ export class LatticeUI {
         <div class="line-meta-bar">
           <div class="line-meta-left">
             <select class="line-font-select" aria-label="切换此行对照字体">${fontOptionsHtml}</select>
+            ${ln.vertical_mode ? `<span class="meta-tag">${ln.vertical_mode === "stacked" ? "竖排" : "90°"}</span>` : ""}
             ${ln.rotated_180 ? `<span class="meta-tag">180°</span>` : ""}
             ${ln.dual_run ? `<span class="meta-tag">Top-2</span>` : ""}
           </div>
@@ -564,6 +576,11 @@ export class LatticeUI {
       drawTtfLineCanvas(canvas, rendered, fontId, {
         fontSize: this.ttfFontSize,
         letterSpacing: this.ttfLetterSpacing,
+        alignment: ln.vertical_mode && ln.strip ? {
+          chars: ln.chars,
+          stripWidth: ln.strip.width,
+          width: ln.strip.width * Math.min(1, 44 / ln.strip.height),
+        } : null,
         color: this._getReverseStripInkColor(),
       });
     } else {
@@ -935,6 +952,7 @@ export class LatticeUI {
         status: ln.status || "MANUAL",
         text: ln.editedText ?? ln.text ?? "",
         raw_text: ln.raw_text ?? ln.text ?? "",
+        vertical_mode: ln.vertical_mode || undefined,
         rotated_180: Boolean(ln.rotated_180),
         dual_run: Boolean(ln.dual_run),
         notes: ln.notes || [],
